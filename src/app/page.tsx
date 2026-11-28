@@ -1,7 +1,11 @@
 "use client";
 import { categoryDisplayName } from "@/lib/category-order";
 import { useEffect, useState, useRef, Fragment } from "react";
-import { personalReports, personalCategoryChoices } from "@/lib/spreadsheet";
+import {
+  personalReports,
+  personalCategoryChoices,
+  isOtherCategory,
+} from "@/lib/spreadsheet";
 import { createBrowserClient } from "@supabase/ssr";
 import {
   services,
@@ -191,6 +195,19 @@ export default function App() {
       <div className="sheet-category-cell">
         <span className="category-name">{name}</span>
         <span className="sheet-row-actions">
+          {isOtherCategory(category, categories) && (
+            <button
+              type="button"
+              className="sheet-icon"
+              aria-label={`${kind}「${name}」の支払先と金額を見る`}
+              onClick={() => {
+                setPreviewSheet(13);
+                setPreviewLimit(100);
+              }}
+            >
+              明細を見る
+            </button>
+          )}
           <button
             type="button"
             className="sheet-icon"
@@ -405,7 +422,7 @@ export default function App() {
                 <h2 id="excel-preview-title">2. 振り分け結果を確認・出力</h2>
                 <p>
                   {year}
-                  年の年間表と月別明細を確認できます。同じ内容をExcelに出力します。
+                  年の年間表・月別明細・その他明細を確認し、同じ内容をExcelに出力できます。
                 </p>
                 <small>
                   利用日を基準に集計します。税金・保険・投資も含めた、ご自身の資金用途の記録です。
@@ -453,13 +470,42 @@ export default function App() {
                 }}
               >
                 <option value={0}>年間_項目別（1〜12月）</option>
-                {sheets.slice(1).map((sheet, i) => (
+                {sheets.slice(1, 13).map((sheet, i) => (
                   <option key={i} value={i + 1}>
                     {i + 1}月の明細
                   </option>
                 ))}
+                <option value={13}>その他明細（支払先・金額）</option>
               </select>
             </label>
+            <div className="sheet-export-actions">
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  setPreviewSheet(13);
+                  setPreviewLimit(100);
+                }}
+              >
+                その他の支払先・金額を見る
+              </button>
+              <button
+                type="button"
+                disabled={busy || !/^20\d{2}$|^2100$/.test(year)}
+                onClick={() => {
+                  location.href = `/api/export?year=${year}&format=simple&sheet=${previewSheet}`;
+                }}
+              >
+                表示中の表をExcel出力
+              </button>
+            </div>
+            {previewSheet === 13 && (
+              <p>
+                {previewRows.length}件 ／ 資金用途 集計額の合計{" "}
+                {yen(previewRows.reduce((sum, row) => sum + Number(row[5]), 0))}
+                。支払先ごとの金額、返金、集計対象外の取引も下の表で確認できます。
+              </p>
+            )}
             <p className="muted">
               利用した月で集計します（請求月・引落月ではありません）。返金は返金された月に差し引きます。カード引落・振替・チャージ・重複除外は年間表に加算しません。入金や集計対象外の取引も月別明細で確認できます。
             </p>
@@ -590,9 +636,7 @@ export default function App() {
               </table>
             </div>
             {!previewRows.length && (
-              <p className="empty">
-                対象年の明細を取り込むと、ここに月別明細が表示されます。
-              </p>
+              <p className="empty">この年の該当する明細はありません。</p>
             )}
             {previewSheet !== 0 && previewRows.length > previewLimit && (
               <button

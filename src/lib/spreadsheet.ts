@@ -121,6 +121,24 @@ export function personalCategoryChoices(
   return { ...choices, groups, children };
 }
 
+/** Stable source coordinates keep the original Other identifiable after renaming. */
+export function isOtherCategory(
+  category: Category | undefined,
+  categories: Category[],
+): boolean {
+  const matches = (c: Category | undefined) =>
+    !!c &&
+    (c.name.normalize("NFKC").trim() === "その他" ||
+      (c.year === 2025 &&
+        c.source_cell === "A213" &&
+        c.source_sheet === "2025年度　経費"));
+  return (
+    matches(category) ||
+    (!!category?.parent_id &&
+      matches(categories.find((c) => c.id === category.parent_id)))
+  );
+}
+
 export function personalReports(
   transactions: Omit<Transaction, "raw_encrypted">[],
   categories: Category[],
@@ -191,6 +209,47 @@ export function personalReports(
   append("未分類", unknown);
   annual.colors![annual.rows.length] = "E6F1E9";
   append("資金用途 合計", totals);
+  const detailRow = (
+    t: Omit<Transaction, "raw_encrypted">,
+  ): (string | number)[] => {
+    const id = t.category_id
+      ? canonicalIdById.get(t.category_id) || t.category_id
+      : null;
+    const item = categories.find((c) => c.id === id);
+    const group = groups.find((g) =>
+      children.get(g.id)?.some((c) => c.id === id),
+    );
+    const label = item
+      ? `${group ? categoryDisplayName(group.name) + " › " : ""}${categoryDisplayName(item.name)}`
+      : "未分類";
+    const excluded = t.excluded
+      ? "重複除外"
+      : ["card_settlement", "transfer", "charge"].includes(t.transaction_type)
+        ? "資金移動（集計対象外）"
+        : ["income", "failed", "cancellation"].includes(t.transaction_type) ||
+            (t.direction === "in" && t.transaction_type !== "refund")
+          ? "集計対象外"
+          : "";
+    return [
+      t.transaction_date,
+      safe(t.merchant_original),
+      safe(label),
+      t.direction === "out" ? t.amount : 0,
+      t.direction === "in" ? t.amount : 0,
+      personalAmount(t),
+      serviceNames[t.source_service],
+      safe(t.account_id),
+      safe(
+        [
+          excluded,
+          t.classification_status === "pending" ? "項目を要確認" : "",
+          t.purpose_note,
+        ]
+          .filter(Boolean)
+          .join(" / "),
+      ),
+    ];
+  };
   const monthly = Array.from({ length: 12 }, (_, i): SpreadsheetReport => {
     const month = `${year}-${String(i + 1).padStart(2, "0")}`;
     const monthlyTx = yearTx
@@ -214,51 +273,33 @@ export function personalReports(
           "口座・カード",
           "確認状態・備考",
         ],
-        ...monthlyTx.map((t) => {
-          const id = t.category_id
-            ? canonicalIdById.get(t.category_id) || t.category_id
-            : null;
-          const item = categories.find((c) => c.id === id);
-          const group = groups.find((g) =>
-            children.get(g.id)?.some((c) => c.id === id),
-          );
-          const label = item
-            ? `${group ? categoryDisplayName(group.name) + " › " : ""}${categoryDisplayName(item.name)}`
-            : "未分類";
-          const excluded = t.excluded
-            ? "重複除外"
-            : ["card_settlement", "transfer", "charge"].includes(
-                  t.transaction_type,
-                )
-              ? "資金移動（集計対象外）"
-              : ["income", "failed", "cancellation"].includes(
-                    t.transaction_type,
-                  ) ||
-                  (t.direction === "in" && t.transaction_type !== "refund")
-                ? "集計対象外"
-                : "";
-          return [
-            t.transaction_date,
-            safe(t.merchant_original),
-            safe(label),
-            t.direction === "out" ? t.amount : 0,
-            t.direction === "in" ? t.amount : 0,
-            personalAmount(t),
-            serviceNames[t.source_service],
-            safe(t.account_id),
-            safe(
-              [
-                excluded,
-                t.classification_status === "pending" ? "項目を要確認" : "",
-                t.purpose_note,
-              ]
-                .filter(Boolean)
-                .join(" / "),
-            ),
-          ];
-        }),
+        ...monthlyTx.map(detailRow),
       ],
     };
   });
-  return [annual, ...monthly];
+  const other: SpreadsheetReport = {
+    title: `${year}年 その他明細`,
+    rows: [
+      monthly[0].rows[0].map((label, index) =>
+        index === 1 ? "支払先" : label,
+      ),
+      ...yearTx
+        .filter((t) => {
+          const id = t.category_id
+            ? canonicalIdById.get(t.category_id) || t.category_id
+            : null;
+          return isOtherCategory(
+            categories.find((c) => c.id === id),
+            categories,
+          );
+        })
+        .sort(
+          (a, b) =>
+            a.transaction_date.localeCompare(b.transaction_date) ||
+            a.transaction_id.localeCompare(b.transaction_id),
+        )
+        .map(detailRow),
+    ],
+  };
+  return [annual, ...monthly, other];
 }

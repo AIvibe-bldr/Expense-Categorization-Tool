@@ -69,7 +69,7 @@ test("personal annual table counts tax, investments and personal purchases by us
     tx({ amount: 1000, excluded: true }),
   ];
   const reports = personalReports(data, categories, 2026);
-  assert.equal(reports.length, 13);
+  assert.equal(reports.length, 14);
   const annual = reports[0];
   assert.equal(
     annual.rows.find(
@@ -255,4 +255,87 @@ test("invalid replacement leaves category, rules and transactions unchanged", ()
   const before = JSON.stringify(s);
   assert.throws(() => deleteCategory(s, group.id, child.id));
   assert.equal(JSON.stringify(s), before);
+});
+
+test("Other details retain payees, amounts, refunds and exclusions and follow reassignment", () => {
+  const state = emptyState();
+  const other = item("その他");
+  state.transactions = [
+    tx({
+      merchant_original: "架空の支払先A",
+      category_id: other.id,
+      amount: 1500,
+    }),
+    tx({
+      merchant_original: "架空の支払先B",
+      category_id: other.id,
+      amount: 200,
+      direction: "in",
+      transaction_type: "refund",
+    }),
+    tx({
+      merchant_original: "除外明細",
+      category_id: other.id,
+      amount: 999,
+      excluded: true,
+    }),
+    tx({
+      merchant_original: "前年の明細",
+      category_id: other.id,
+      transaction_date: "2025-12-31",
+    }),
+    tx({ category_id: item("Amazon").id }),
+    tx({ category_id: null }),
+  ];
+  let detail = personalReports(state.transactions, categories, 2026)[13];
+  assert.equal(detail.rows[0][1], "支払先");
+  assert.equal(detail.rows.length, 4);
+  assert.deepEqual(
+    detail.rows
+      .slice(1)
+      .map((row) => Number(row[5]))
+      .sort((a, b) => a - b),
+    [-200, 0, 1500],
+  );
+  assert.ok(
+    detail.rows.some((row) => row[1] === "架空の支払先A" && row[3] === 1500),
+  );
+  assert.ok(
+    detail.rows.some(
+      (row) => row[1] === "除外明細" && String(row[8]).includes("重複除外"),
+    ),
+  );
+  approveCategory(
+    state,
+    state.transactions[0].transaction_id,
+    item("スーパー").id,
+    false,
+    null,
+    "",
+    "personal",
+  );
+  detail = personalReports(state.transactions, categories, 2026)[13];
+  assert.equal(detail.rows.length, 3);
+  assert.ok(!detail.rows.some((row) => row[1] === "架空の支払先A"));
+});
+test("Other details survive renaming and include children of the Other group", () => {
+  const state = emptyState();
+  const other = item("その他");
+  const child = addCategory(state, "その他の追加項目", other.parent_id);
+  state.transactions = [
+    tx({ category_id: other.id, amount: 100 }),
+    tx({ category_id: child.id, amount: 200 }),
+  ];
+  updateCategory(state, other.id, "確認用の記録", other.parent_id);
+  updateCategory(state, other.parent_id!, "記録用分類", null);
+  const detail = personalReports(
+    state.transactions,
+    effectiveCategories(state),
+    2026,
+  )[13];
+  assert.equal(detail.rows.length, 3);
+  assert.equal(
+    detail.rows.slice(1).reduce((n, row) => n + Number(row[5]), 0),
+    300,
+  );
 });

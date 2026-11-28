@@ -48,7 +48,7 @@ test("CSV → category → editable Excel, including mobile", async ({
   await book.xlsx.load(
     (await response.body()) as unknown as Parameters<typeof book.xlsx.load>[0],
   );
-  expect(book.worksheets).toHaveLength(13);
+  expect(book.worksheets).toHaveLength(14);
   const annualRow = book.worksheets[0]
     .getRows(2, book.worksheets[0].rowCount - 1)!
     .find((row) => row.getCell(1).text.trim() === "Amazon")!;
@@ -438,4 +438,100 @@ test("edit categories and items inside the sheet and preserve records through mo
   ).toBe(true);
   await dialog.getByRole("button", { name: "キャンセル", exact: true }).click();
   await expect(dialog).not.toBeVisible();
+});
+
+test("Other payees and amounts are visible and export with the same contents", async ({
+  page,
+  request,
+}) => {
+  const imported = await request.post("/api/imports", {
+    headers: { Origin: "http://127.0.0.1:3100" },
+    multipart: {
+      source: "rakuten_card",
+      account: "other-details",
+      file: {
+        name: "synthetic.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from(
+          "利用日,利用先,利用金額,取引種別,利用明細ID\n2026-04-12,その他支払先の検証,2468,購入,other-details",
+        ),
+      },
+    },
+  });
+  expect(imported.ok()).toBe(true);
+  await page.goto("/");
+  await page.getByLabel("対象年").fill("2026");
+  await page
+    .getByRole("combobox", { name: "その他支払先の検証 2026-04-12の項目" })
+    .selectOption({ label: "その他" });
+  await expect(page.getByRole("status")).toHaveText("振り分けを保存しました。");
+  const preview = page.getByRole("region", { name: "Excel出力プレビュー" });
+  await preview
+    .getByRole("button", {
+      name: "項目「その他」の支払先と金額を見る",
+      exact: true,
+    })
+    .click();
+  await expect(page.getByLabel("表示するシート")).toHaveValue("13");
+  const target = preview
+    .locator("tbody tr")
+    .filter({
+      has: page.getByRole("cell", { name: "その他支払先の検証", exact: true }),
+    });
+  await expect(target.locator("td").nth(3)).toHaveText("2,468");
+  const response = await request.get(
+    "/api/export?year=2026&format=simple&sheet=13",
+  );
+  expect(response.ok()).toBe(true);
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(
+    (await response.body()) as unknown as Parameters<typeof book.xlsx.load>[0],
+  );
+  expect(book.worksheets).toHaveLength(1);
+  expect(book.worksheets[0].name).toBe("2026年 その他明細");
+  const excel = book.worksheets[0]
+    .getRows(2, book.worksheets[0].rowCount - 1)!
+    .find((row) => row.getCell(2).text === "その他支払先の検証")!;
+  const values = Array.from({ length: 9 }, (_, i) => {
+    const v = excel.getCell(i + 1);
+    return typeof v.value === "number"
+      ? v.value.toLocaleString("ja-JP")
+      : v.text;
+  });
+  expect(await target.locator("td").allTextContents()).toEqual(values);
+  const download = page.waitForEvent("download");
+  await page
+    .getByRole("button", { name: "表示中の表をExcel出力", exact: true })
+    .click();
+  expect((await download).suggestedFilename()).toBe(
+    "galapagos-2026-sheet-13.xlsx",
+  );
+  const full = await request.get("/api/export?year=2026&format=simple");
+  const all = new ExcelJS.Workbook();
+  await all.xlsx.load(
+    (await full.body()) as unknown as Parameters<typeof all.xlsx.load>[0],
+  );
+  expect(all.worksheets).toHaveLength(14);
+  expect(all.worksheets[13].getCell("B1").text).toBe("支払先");
+  expect(
+    (
+      await request.get("/api/export?year=2026&format=simple&sheet=99")
+    ).status(),
+  ).toBe(400);
+  await page
+    .getByRole("combobox", { name: "その他支払先の検証 2026-04-12の項目" })
+    .selectOption({ label: "外食" });
+  await expect(page.getByRole("status")).toHaveText("振り分けを保存しました。");
+  await page
+    .getByRole("button", { name: "その他の支払先・金額を見る", exact: true })
+    .click();
+  await expect(target).toHaveCount(0);
+  await page.getByLabel("対象年").fill("2000");
+  await page
+    .getByRole("button", { name: "その他の支払先・金額を見る", exact: true })
+    .click();
+  await expect(preview.locator("tbody tr")).toHaveCount(0);
+  await expect(
+    page.getByText("この年の該当する明細はありません。", { exact: true }),
+  ).toBeVisible();
 });

@@ -129,10 +129,22 @@ async function handler(
           .parse(
             req.nextUrl.searchParams.get("year") || new Date().getUTCFullYear(),
           );
-        const book = new ExcelJS.Workbook();
-        for (const report of req.nextUrl.searchParams.get("format") === "simple"
+        const simple = req.nextUrl.searchParams.get("format") === "simple";
+        const reportList = simple
           ? personalReports(s.transactions, effectiveCategories(s), year)
-          : reports(s, year)) {
+          : reports(s, year);
+        const selectedSheet = req.nextUrl.searchParams.has("sheet")
+          ? z.coerce
+              .number()
+              .int()
+              .min(0)
+              .max(reportList.length - 1)
+              .parse(req.nextUrl.searchParams.get("sheet"))
+          : null;
+        const selectedReports =
+          selectedSheet === null ? reportList : [reportList[selectedSheet]];
+        const book = new ExcelJS.Workbook();
+        for (const report of selectedReports) {
           const sheet = book.addWorksheet(report.title);
           sheet.addRows(report.rows);
           sheet.views = [{ state: "frozen", ySplit: 1 }];
@@ -173,7 +185,7 @@ async function handler(
           headers: {
             "Content-Type":
               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            "Content-Disposition": `attachment; filename="galapagos-${year}.xlsx"`,
+            "Content-Disposition": `attachment; filename="galapagos-${year}${selectedSheet === null ? "" : "-sheet-" + selectedSheet}.xlsx"`,
           },
         });
       }

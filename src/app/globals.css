@@ -1197,3 +1197,11 @@ button.sheet-icon {
     min-width: 36px;
   }
 }
+
+.sheet-export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 16px 0;
+}
